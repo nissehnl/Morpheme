@@ -1,0 +1,7 @@
+build/
+_dl/
+test-out/
+shots/
+*.user
+.vs/
+Tests/data/
