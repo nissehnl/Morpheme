@@ -382,6 +382,31 @@ namespace
 //==============================================================================
 int main (int argc, char** argv)
 {
+    if (argc > 2 && String (argv[1]) == "--slice")
+    {
+        // diagnostics: print the slices of a file
+        auto sd = loadWav (File (argv[2]));
+        if (sd == nullptr) { std::cout << "cannot read file" << std::endl; return 1; }
+        SliceSettings st;
+        if (argc > 3) st.mode = (SliceMode) String (argv[3]).getIntValue();
+        if (argc > 4) st.sensitivity = String (argv[4]).getFloatValue();
+        auto an = analyseAudio (sd->audio, sd->sampleRate);
+        auto sl = segment (*an, *sd, st, 120.0);
+        std::cout << "floor " << an->floorDb << " peak " << an->peakDb << " silence " << an->silenceDb << "  slices " << sl.size() << std::endl;
+        for (size_t i = 0; i < sl.size(); ++i)
+            std::cout << String ((int) i + 1).paddedLeft (' ', 3) << "  " << String (sl[i].start / sd->sampleRate, 3) << " - " << String (sl[i].end / sd->sampleRate, 3)
+                      << "  " << String (kClassNames[(int) sl[i].cls]).paddedRight (' ', 9) << " " << String (sl[i].levelDb, 1) << " dB  " << String (sl[i].pitchHz, 0) << " Hz" << std::endl;
+        const double t0 = SystemStats::getEnvironmentVariable ("MORPHEME_T0", "0").getDoubleValue();
+        const double t1 = SystemStats::getEnvironmentVariable ("MORPHEME_T1", "0").getDoubleValue();
+        for (int fi = (int) (t0 / 0.005); fi < (int) (t1 / 0.005) && fi < (int) an->frames.size(); ++fi)
+        {
+            const auto& x = an->frames[(size_t) fi];
+            std::cout << "    " << String (fi * 0.005, 3) << " rms " << String (x.rmsDb, 1) << " son " << String (x.sonDb, 1)
+                      << " hi " << String (x.highDb, 1) << " f0 " << String (x.pitchHz, 0) << (x.voiced ? " V" : "") << (x.silent ? " S" : "") << std::endl;
+        }
+        return 0;
+    }
+
     const File dataDir = argc > 1 ? File (argv[1]) : File::getCurrentWorkingDirectory().getChildFile ("Tests/data");
     const File outDir = argc > 2 ? File (argv[2]) : File::getCurrentWorkingDirectory().getChildFile ("test-out");
     outDir.createDirectory();
@@ -416,11 +441,11 @@ int main (int argc, char** argv)
                 for (auto& s : kit->slices) d << String (s.start / sr, 3) << kClassShort[(int) s.cls] << " ";
                 std::cout << "    truth: " << t << "\n    breaths: " << b << "\n    found: " << d << std::endl;
             }
-            if (seed == 1)
+            if (seed == 1 || SystemStats::getEnvironmentVariable ("MORPHEME_DEBUG", {}) == "syn" + String ((int) seed))
             {
                 AudioBuffer<float> b (1, (int) sp.audio.size());
                 b.copyFrom (0, 0, sp.audio.data(), (int) sp.audio.size());
-                writeWav (outDir.getChildFile ("synthetic_speech.wav"), b, sr);
+                writeWav (outDir.getChildFile (seed == 1 ? "synthetic_speech.wav" : "synthetic_" + String ((int) seed) + ".wav"), b, sr);
             }
         }
         std::cout << "  " << fmt (total) << std::endl;

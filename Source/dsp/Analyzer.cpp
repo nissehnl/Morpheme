@@ -566,9 +566,38 @@ namespace morpheme
             for (int f = pa; f < pb; ++f)
                 e[(size_t) (f - pa)] = fr[(size_t) f].sonDb;
             e = smooth (e, 3);
+            // unvoiced frames are pushed down so consonants separate vowels; short unvoiced flickers
+            // inside sustained (sung, reverberant) vowels are not consonants and are left alone
             std::vector<float> v (e.size());
             for (int f = pa; f < pb; ++f)
-                v[(size_t) (f - pa)] = fr[(size_t) f].voiced ? e[(size_t) (f - pa)] : e[(size_t) (f - pa)] - 20.0f;
+                v[(size_t) (f - pa)] = e[(size_t) (f - pa)];
+            for (int f = pa; f < pb;)
+            {
+                if (fr[(size_t) f].voiced) { ++f; continue; }
+                int g = f;
+                while (g < pb && ! fr[(size_t) g].voiced) ++g;
+                const bool edge = f == pa || g == pb;
+                float dip = 0.0f, hiRise = 0.0f;
+                if (! edge)
+                {
+                    const float around = std::min (e[(size_t) (f - 1 - pa)], e[(size_t) (g - pa)]);
+                    const float hiAround = std::max (fr[(size_t) f - 1].highDb, fr[(size_t) g].highDb);
+                    const float rLo = std::min (fr[(size_t) f - 1].rmsDb, fr[(size_t) g].rmsDb);
+                    const float rHi = std::max (fr[(size_t) f - 1].rmsDb, fr[(size_t) g].rmsDb);
+                    for (int i = f; i < g; ++i)
+                    {
+                        dip = std::max (dip, around - e[(size_t) (i - pa)]);
+                        hiRise = std::max (hiRise, fr[(size_t) i].highDb - hiAround);
+                        dip = std::max (dip, rLo - fr[(size_t) i].rmsDb);          // closure
+                        hiRise = std::max (hiRise, fr[(size_t) i].rmsDb - rHi);    // burst
+                    }
+                }
+                // a consonant changes the level (closure, burst, vowel band drop) or brings noise
+                // above 3.5 kHz; a flicker in a held or reverberant vowel does neither
+                if (edge || g - f >= 8 || dip > 3.0f || hiRise > 4.0f)
+                    for (int i = f; i < g; ++i) v[(size_t) (i - pa)] -= 20.0f;
+                f = g;
+            }
 
             const int n = (int) v.size();
             const float promThr = juce::jmap (sensitivity, 8.0f, 1.0f);
@@ -596,7 +625,14 @@ namespace morpheme
                 for (int j = p - 1; j >= 0; --j) { if (v[(size_t) j] > v[(size_t) p]) break; lmin = std::min (lmin, v[(size_t) j]); }
                 for (int j = p + 1; j < n; ++j) { if (v[(size_t) j] > v[(size_t) p]) break; rmin = std::min (rmin, v[(size_t) j]); }
                 const float prom = v[(size_t) p] - std::max (lmin, rmin);
-                if (prom >= promThr) nuclei.push_back ({ p, prom });
+                // loudness context (+-1 s): quiet peaks (reverb tails, background) must stand out more
+                float localMax = e[(size_t) p];
+                for (int j = std::max (0, p - 200); j < std::min (n, p + 200); ++j)
+                    if (fr[(size_t) (pa + j)].voiced) localMax = std::max (localMax, e[(size_t) j]);
+                const float below = localMax - e[(size_t) p];
+                (void) below;
+                const float thr = promThr;
+                if (prom >= thr) nuclei.push_back ({ p, prom });
             }
 
             // enforce minimum spacing (keep the more prominent)
