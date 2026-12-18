@@ -78,7 +78,7 @@ AudioProcessorValueTreeState::ParameterLayout MorphemeProcessor::createLayout()
         AudioParameterIntAttributes().withStringFromValueFunction ([] (int v, int) { return MidiMessage::getMidiNoteName (v, true, true, 3); })));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamID::bendRange, 1 }, "Bend Range", Range (0.0f, 24.0f, 1.0f), 2.0f,
         AudioParameterFloatAttributes().withLabel ("st")));
-    layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamID::seqOn, 1 }, "Sequencer", false));
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamID::seqOn, 1 }, "Sequencer", kIsGenerator));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamID::seqTempo, 1 }, "Tempo", Range (40.0f, 240.0f, 0.1f), 120.0f,
         AudioParameterFloatAttributes().withLabel ("BPM")));
     return layout;
@@ -604,6 +604,7 @@ void MorphemeProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     engine.prepare (sampleRate, samplesPerBlock);
     numPendingOffs = 0;
     seqLastStepIndex = std::numeric_limits<int64_t>::min();
+    seqPpq = 0.0;   // a generator render starts on step 1
     const bool rateChanged = std::abs (currentRate - sampleRate) > 0.5;
     currentRate = sampleRate;
     if (rateChanged)
@@ -699,7 +700,7 @@ void MorphemeProcessor::handleSequencer (MidiBuffer& midi, int numSamples)
             }
         }
     }
-    if (! hostTransport && wrapperType == wrapperType_Standalone && seqEnabled)
+    if (! hostTransport && (wrapperType == wrapperType_Standalone || kIsGenerator) && seqEnabled)
     {
         bpm = apvts.getRawParameterValue (ParamID::seqTempo)->load();
         playing = true;

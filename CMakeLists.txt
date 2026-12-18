@@ -35,28 +35,47 @@ juce_add_plugin(Morpheme
     VST3_CATEGORIES Instrument Sampler
     COPY_PLUGIN_AFTER_BUILD FALSE)
 
-target_sources(Morpheme PRIVATE
-    Source/PluginProcessor.cpp
-    Source/PluginEditor.cpp
-    ${MORPHEME_CORE_SOURCES})
+# Same sources, built twice: the instrument, and a generator variant for hosts without
+# MIDI instruments (Audacity: Generate menu). The generator plays the built-in sequencer.
+juce_add_plugin(MorphemeGenerator
+    COMPANY_NAME "Morpheme Audio"
+    COMPANY_WEBSITE ""
+    BUNDLE_ID "audio.morpheme.vocalslicer.generator"
+    PLUGIN_MANUFACTURER_CODE Mrph
+    PLUGIN_CODE Mrp2
+    FORMATS VST3
+    PRODUCT_NAME "Morpheme Generator"
+    DESCRIPTION "Vocal slicer pattern generator"
+    IS_SYNTH FALSE
+    NEEDS_MIDI_INPUT FALSE
+    NEEDS_MIDI_OUTPUT FALSE
+    IS_MIDI_EFFECT FALSE
+    EDITOR_WANTS_KEYBOARD_FOCUS TRUE
+    VST3_CATEGORIES Fx Generator
+    COPY_PLUGIN_AFTER_BUILD FALSE)
 
-target_include_directories(Morpheme PRIVATE Source)
-
-target_compile_definitions(Morpheme PUBLIC
-    JUCE_WEB_BROWSER=0
-    JUCE_USE_CURL=0
-    JUCE_USE_MP3AUDIOFORMAT=1
-    JUCE_VST3_CAN_REPLACE_VST2=0
-    JUCE_DISPLAY_SPLASH_SCREEN=0)
-
-target_link_libraries(Morpheme
-    PRIVATE
-        MorphemeBinaryData
-        juce::juce_audio_utils
-        juce::juce_dsp
-    PUBLIC
-        juce::juce_recommended_config_flags
-        juce::juce_recommended_warning_flags)
+foreach(target Morpheme MorphemeGenerator)
+    target_sources(${target} PRIVATE
+        Source/PluginProcessor.cpp
+        Source/PluginEditor.cpp
+        ${MORPHEME_CORE_SOURCES})
+    target_include_directories(${target} PRIVATE Source)
+    target_compile_definitions(${target} PUBLIC
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JUCE_USE_MP3AUDIOFORMAT=1
+        JUCE_VST3_CAN_REPLACE_VST2=0
+        JUCE_DISPLAY_SPLASH_SCREEN=0)
+    target_link_libraries(${target}
+        PRIVATE
+            MorphemeBinaryData
+            juce::juce_audio_utils
+            juce::juce_dsp
+        PUBLIC
+            juce::juce_recommended_config_flags
+            juce::juce_recommended_warning_flags)
+endforeach()
+target_compile_definitions(MorphemeGenerator PUBLIC MORPHEME_GENERATOR=1)
 
 # ---------------------------------------------------------------------------
 # Offline test suite: slicing accuracy, click-free playback, pitch accuracy, CPU, state

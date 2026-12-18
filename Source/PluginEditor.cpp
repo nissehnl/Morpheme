@@ -256,7 +256,7 @@ public:
         g.drawVerticalLine (mark.getX() + 4, 20.0f, 38.0f);
         g.setFont (Fonts::get().make (Weight::medium, 12.5f));
         g.setColour (muted);
-        g.drawText ("Vocal Slicer", mark.withTrimmedLeft (18), Justification::centredLeft, false);
+        g.drawText (kIsGenerator ? "Generator" : "Vocal Slicer", mark.withTrimmedLeft (18), Justification::centredLeft, false);
 
         auto k = proc.getKit();
         auto info = sampleInfoArea;

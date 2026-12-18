@@ -222,7 +222,6 @@ namespace morpheme::ui
                     prm->setValueNotifyingHost (prm->convertTo0to1 ((float) v));
             };
             tempo.setTooltip ("Tempo of the standalone app (in a DAW the host tempo is used).");
-            tempo.setVisible (proc.wrapperType == AudioProcessor::wrapperType_Standalone);
 
             generate.getProperties().set ("primary", true);
             generate.setTooltip ("Generates a rhythmic syllable pattern from the current pads: vowels on strong beats, short consonants in between, "
@@ -247,6 +246,7 @@ namespace morpheme::ui
             for (Component* c : std::initializer_list<Component*> { &grid, &stepsBox, &rateBox, &swing, &runPill, &tempo, &generate, &density,
                                                                     &repetition, &variation, &clearButton, &dragMidi, &dragWav })
                 addAndMakeVisible (c);
+            tempo.setVisible (proc.wrapperType == AudioProcessor::wrapperType_Standalone || kIsGenerator);
         }
 
         void refresh()

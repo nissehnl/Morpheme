@@ -8,6 +8,13 @@
 #include "dsp/Analyzer.h"
 #include "dsp/Sampler.h"
 
+#ifndef MORPHEME_GENERATOR
+ #define MORPHEME_GENERATOR 0
+#endif
+
+/** True in the generator build (no MIDI; the internal sequencer is the sound source). */
+inline constexpr bool kIsGenerator = MORPHEME_GENERATOR != 0;
+
 namespace ParamID
 {
     inline constexpr auto pitch      = "pitch";
