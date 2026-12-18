@@ -1,10 +1,71 @@
 #include "PluginEditor.h"
+#include "model/Presets.h"
 
 using namespace juce;
 using namespace morpheme;
 using namespace morpheme::ui;
 
 //==============================================================================
+/** Header preset selector: shows the current preset, opens the preset menu, steps with the arrows. */
+class PresetBox final : public Component, public TooltipClient
+{
+public:
+    std::function<void()> onOpen;
+    std::function<void (int)> onStep;
+
+    void setName (const String& n) { if (n != name) { name = n; repaint(); } }
+    String getTooltip() override { return "Presets: global sound settings plus randomizer and generator setup. The sample and slices stay."; }
+
+    void paint (Graphics& g) override
+    {
+        using namespace colours;
+        auto r = getLocalBounds().toFloat().reduced (0.5f);
+        g.setColour (hover ? raisedHi : raised);
+        g.fillRoundedRectangle (r, 4.0f);
+        g.setColour (line (0.12f));
+        g.drawRoundedRectangle (r, 4.0f, 1.0f);
+        auto a = getLocalBounds();
+        auto left = a.removeFromLeft (26), right = a.removeFromRight (26);
+        g.setColour (line (0.08f));
+        g.drawVerticalLine (left.getRight(), 6.0f, (float) getHeight() - 6.0f);
+        g.drawVerticalLine (right.getX(), 6.0f, (float) getHeight() - 6.0f);
+        auto chev = [&] (Rectangle<int> b, bool next)
+        {
+            const auto c = b.toFloat().getCentre();
+            Path p;
+            const float d = next ? 1.0f : -1.0f;
+            p.startNewSubPath (c.x - 2.0f * d, c.y - 4.0f);
+            p.lineTo (c.x + 2.0f * d, c.y);
+            p.lineTo (c.x - 2.0f * d, c.y + 4.0f);
+            g.setColour (muted);
+            g.strokePath (p, PathStrokeType (1.4f, PathStrokeType::curved, PathStrokeType::rounded));
+        };
+        chev (left, false);
+        chev (right, true);
+        a.reduce (10, 0);
+        g.setFont (Fonts::get().make (Weight::semibold, 9.5f, 0.12f));
+        g.setColour (muted);
+        g.drawText ("PRESET", a.removeFromLeft (46), Justification::centredLeft, false);
+        g.setFont (Fonts::get().make (Weight::medium, 12.5f));
+        g.setColour (fg);
+        g.drawText (name, a, Justification::centredLeft, true);
+    }
+
+    void mouseEnter (const MouseEvent&) override { hover = true; repaint(); }
+    void mouseExit (const MouseEvent&) override { hover = false; repaint(); }
+    void mouseUp (const MouseEvent& e) override
+    {
+        if (! getLocalBounds().contains (e.getPosition())) return;
+        if (e.x < 26) { if (onStep) onStep (-1); }
+        else if (e.x > getWidth() - 26) { if (onStep) onStep (+1); }
+        else if (onOpen) onOpen();
+    }
+
+private:
+    String name { "Init" };
+    bool hover = false;
+};
+
 class MorphemeEditor::Content final : public Component
 {
 public:
@@ -37,20 +98,22 @@ public:
     {
         for (Component* c : std::initializer_list<Component*> {
                  &wave, &pads, &slicePanel, &randomPanel, &seqPanel, &tabs, &modeBox, &gridBox, &sensitivity, &minLength,
-                 &loadButton, &undoButton, &redoButton, &menuButton, &zoomOut, &zoomIn, &zoomFit,
+                 &presetBox, &loadButton, &undoButton, &redoButton, &menuButton, &zoomOut, &zoomIn, &zoomFit,
                  &gPitch, &gFormant, &gGlide, &gAttack, &gDecay, &gSustain, &gRelease, &gCutoff, &gReso, &gVel, &gVoices,
                  &gRoot, &gOutput, &filterType, &playMode, &keyMode })
             addAndMakeVisible (c);
 
         // ---- header ----
         loadButton.onClick = [this] { browse(); };
+        presetBox.onOpen = [this] { showPresetMenu(); };
+        presetBox.onStep = [this] (int d) { stepPreset (d); };
         loadButton.setTooltip ("Load a vocal sample (or drop a file anywhere on the plugin).");
         undoButton.onClick = [this] { proc.undo(); };
         redoButton.onClick = [this] { proc.redo(); };
         undoButton.setTooltip ("Undo (Ctrl+Z)");
         redoButton.setTooltip ("Redo (Ctrl+Shift+Z)");
         menuButton.onClick = [this] { showMenu(); };
-        menuButton.setTooltip ("More: audio embedding, exports, reset.");
+        menuButton.setTooltip ("More: kits, audio embedding, exports, reset.");
 
         // ---- slicing toolbar ----
         for (int m = 0; m < kNumModes; ++m) modeBox.addItem (kModeNames[m], m + 1);
@@ -125,6 +188,7 @@ public:
         auto k = proc.getKit();
         wave.refresh();
         pads.refresh();
+        presetBox.setName (proc.getPresetName());
         slicePanel.refresh();
         randomPanel.refresh();
         seqPanel.refresh();
@@ -269,6 +333,8 @@ public:
             undoButton.setBounds (h.removeFromRight (32));
             h.removeFromRight (12);
             loadButton.setBounds (h.removeFromRight (96));
+            h.removeFromRight (10);
+            presetBox.setBounds (h.removeFromRight (236));
             h.removeFromRight (20);
             sampleInfoArea = h;
         }
@@ -366,6 +432,9 @@ private:
     {
         PopupMenu m;
         auto k = proc.getKit();
+        m.addItem (9, "Open kit...");
+        m.addItem (10, "Save kit as...", k->hasSample());
+        m.addSeparator();
         m.addItem (1, "Embed audio in the project", true, proc.getEmbedAudio());
         m.addSeparator();
         m.addItem (2, "Export selected slice as WAV...", k->hasSample());
@@ -396,8 +465,94 @@ private:
                     break;
                 }
                 case 8: File::getSpecialLocation (File::tempDirectory).getChildFile ("Morpheme").startAsProcess(); break;
+                case 9: openKit(); break;
+                case 10: saveKit(); break;
                 default: break;
             }
+        });
+    }
+
+    //--------------------------------------------------------------------------
+    static Array<File> userPresets()
+    {
+        auto files = MorphemeProcessor::getUserFolder ("Presets").findChildFiles (File::findFiles, false, "*.mphpreset");
+        files.sort();
+        return files;
+    }
+
+    void showPresetMenu()
+    {
+        PopupMenu m;
+        const auto& factory = factoryPresets();
+        const auto current = proc.getPresetName();
+        m.addSectionHeader ("Factory");
+        for (int i = 0; i < (int) factory.size(); ++i)
+            m.addItem (1 + i, factory[(size_t) i].name, true, current == factory[(size_t) i].name);
+        const auto user = userPresets();
+        if (! user.isEmpty())
+        {
+            m.addSectionHeader ("User");
+            for (int i = 0; i < user.size(); ++i)
+                m.addItem (1000 + i, user[i].getFileNameWithoutExtension(), true, current == user[i].getFileNameWithoutExtension());
+        }
+        m.addSeparator();
+        m.addItem (5000, "Save preset...");
+        m.addItem (5001, "Open presets folder");
+        m.showMenuAsync (PopupMenu::Options().withTargetComponent (&presetBox), [this, user] (int r)
+        {
+            if (r >= 1 && r < 1000) proc.loadFactoryPreset (r - 1);
+            else if (r >= 1000 && r - 1000 < user.size()) proc.loadUserPreset (user[r - 1000]);
+            else if (r == 5000) savePreset();
+            else if (r == 5001) MorphemeProcessor::getUserFolder ("Presets").startAsProcess();
+        });
+    }
+
+    void stepPreset (int d)
+    {
+        // factory presets first, then user presets, wrapping around
+        const auto& factory = factoryPresets();
+        const auto user = userPresets();
+        const int total = (int) factory.size() + user.size();
+        int cur = -1;
+        for (int i = 0; i < (int) factory.size(); ++i) if (proc.getPresetName() == factory[(size_t) i].name) cur = i;
+        for (int i = 0; i < user.size(); ++i) if (proc.getPresetName() == user[i].getFileNameWithoutExtension()) cur = (int) factory.size() + i;
+        const int next = cur < 0 ? (d > 0 ? 0 : total - 1) : (cur + d + total) % total;
+        if (next < (int) factory.size()) proc.loadFactoryPreset (next);
+        else proc.loadUserPreset (user[next - (int) factory.size()]);
+    }
+
+    void savePreset()
+    {
+        auto dir = MorphemeProcessor::getUserFolder ("Presets");
+        chooser = std::make_unique<FileChooser> ("Save preset", dir.getChildFile (proc.getPresetName() + ".mphpreset"), "*.mphpreset");
+        chooser->launchAsync (FileBrowserComponent::saveMode | FileBrowserComponent::warnAboutOverwriting, [this] (const FileChooser& fc)
+        {
+            auto f = fc.getResult();
+            if (f == File()) return;
+            proc.saveUserPreset (f.withFileExtension ("mphpreset"));
+        });
+    }
+
+    void openKit()
+    {
+        chooser = std::make_unique<FileChooser> ("Open a Morpheme kit", MorphemeProcessor::getUserFolder ("Kits"), "*.morpheme");
+        chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles, [this] (const FileChooser& fc)
+        {
+            const auto f = fc.getResult();
+            if (f.existsAsFile()) proc.loadKit (f);
+        });
+    }
+
+    void saveKit()
+    {
+        auto k = proc.getKit();
+        const auto base = k->hasSample() ? File::createLegalFileName (k->sample->name) : String ("Kit");
+        chooser = std::make_unique<FileChooser> ("Save kit (sample, slices, edits, settings)",
+                                                 MorphemeProcessor::getUserFolder ("Kits").getChildFile (base + ".morpheme"), "*.morpheme");
+        chooser->launchAsync (FileBrowserComponent::saveMode | FileBrowserComponent::warnAboutOverwriting, [this] (const FileChooser& fc)
+        {
+            auto f = fc.getResult();
+            if (f != File()) proc.saveKit (f.withFileExtension ("morpheme"));
         });
     }
 
@@ -442,6 +597,7 @@ private:
     ComboBox modeBox, gridBox;
     MiniSlider sensitivity, minLength;
     OwnedArray<Pill> classPills;
+    PresetBox presetBox;
     TextButton loadButton { "Load" };
     IconButton undoButton { "undo", [] (Graphics& g, Rectangle<float> r, Colour c) { g.setColour (c); g.fillPath (icons::undo (r, false)); } };
     IconButton redoButton { "redo", [] (Graphics& g, Rectangle<float> r, Colour c) { g.setColour (c); g.fillPath (icons::undo (r, true)); } };

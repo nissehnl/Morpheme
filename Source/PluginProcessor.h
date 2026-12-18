@@ -1,5 +1,6 @@
 #pragma once
 
+#include <map>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include "model/Kit.h"
@@ -134,8 +135,21 @@ public:
 
     morpheme::GlobalParams readGlobalParams() const;
 
+    // presets (global parameters + randomizer/generator settings) and kits (everything incl. sample)
+    juce::String getPresetName() const { return presetName; }
+    void loadFactoryPreset (int index);
+    bool saveUserPreset (const juce::File& file);
+    bool loadUserPreset (const juce::File& file);
+    bool saveKit (const juce::File& file);
+    bool loadKit (const juce::File& file);
+    static juce::File getUserFolder (const juce::String& sub);   // Documents/Morpheme/<sub>
+
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
+    juce::ValueTree randomToTree() const;
+    void treeToRandom (const juce::ValueTree& r);
+    void applyParams (const std::map<juce::String, float>& values);
+    juce::String presetName { "Init" };
     void publish (morpheme::KitPtr kit, const juce::String& label, bool addToHistory);
     void timerCallback() override;
 

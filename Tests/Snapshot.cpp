@@ -118,7 +118,35 @@ private:
         MemoryBlock mb2;
         b.getStateInformation (mb2);
         std::cout << "re-saved state: " << mb2.getSize() / 1024 << " KiB" << std::endl;
-        return ok;
+
+        // presets: factory -> user file -> init -> user file restores params and dice setup
+        auto paramValues = [] (MorphemeProcessor& p)
+        {
+            String s;
+            for (auto* x : p.getParameters()) s << String (x->getValue(), 4) << ' ';
+            return s;
+        };
+        a.loadFactoryPreset (3);
+        const auto presetParams = paramValues (a);
+        const auto presetScale = a.randomSettings.scaleLock;
+        const File tmp = File::getSpecialLocation (File::tempDirectory).getChildFile ("morpheme-preset-test.mphpreset");
+        bool pOk = a.saveUserPreset (tmp);
+        a.loadFactoryPreset (0);
+        pOk = pOk && paramValues (a) != presetParams && ! a.randomSettings.scaleLock;
+        pOk = pOk && a.loadUserPreset (tmp) && paramValues (a) == presetParams && a.randomSettings.scaleLock == presetScale
+              && a.getKit()->slices.size() == ka->slices.size();
+        tmp.deleteFile();
+        std::cout << "preset round trip: " << (pOk ? "OK" : "FAILED") << std::endl;
+
+        // kit file: everything incl. the sample
+        const File kitFile = File::getSpecialLocation (File::tempDirectory).getChildFile ("morpheme-kit-test.morpheme");
+        bool kOk = a.saveKit (kitFile);
+        MorphemeProcessor c;
+        c.prepareToPlay (44100.0, 256);
+        kOk = kOk && c.loadFile (kitFile) && c.getKit()->slices.size() == ka->slices.size() && c.getPresetName() == a.getPresetName();
+        kitFile.deleteFile();
+        std::cout << "kit file round trip: " << (kOk ? "OK" : "FAILED") << std::endl;
+        return ok && pOk && kOk;
     }
 
     std::unique_ptr<MorphemeProcessor> proc, restored;

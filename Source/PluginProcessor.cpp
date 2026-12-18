@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "dsp/Resampler.h"
+#include "model/Presets.h"
 
 using namespace juce;
 using namespace morpheme;
@@ -198,10 +199,10 @@ void MorphemeProcessor::timerCallback()
 bool MorphemeProcessor::isSupportedFile (const String& path)
 {
     const auto ext = File (path).getFileExtension().toLowerCase();
-    return ext == ".wav" || ext == ".aif" || ext == ".aiff" || ext == ".flac" || ext == ".mp3" || ext == ".ogg";
+    return ext == ".morpheme" || ext == ".wav" || ext == ".aif" || ext == ".aiff" || ext == ".flac" || ext == ".mp3" || ext == ".ogg";
 }
 
-String MorphemeProcessor::getSupportedWildcard() { return "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.ogg"; }
+String MorphemeProcessor::getSupportedWildcard() { return "*.morpheme;*.wav;*.aif;*.aiff;*.flac;*.mp3;*.ogg"; }
 
 String MorphemeProcessor::getStatus() const { const ScopedLock sl (statusLock); return status; }
 void MorphemeProcessor::setStatus (const String& s)
@@ -279,6 +280,7 @@ void MorphemeProcessor::applyLoadResult (std::shared_ptr<LoadResult> res, const 
 bool MorphemeProcessor::loadFile (const File& file)
 {
     if (! file.existsAsFile()) return false;
+    if (file.hasFileExtension (".morpheme")) return loadKit (file);
     progress.cancel = true;
     pool.removeAllJobs (true, 5000);
     progress.cancel = false;
@@ -954,13 +956,8 @@ void MorphemeProcessor::treeToKit (const ValueTree& t)
         startBackgroundAnalysis (sd);
 }
 
-void MorphemeProcessor::getStateInformation (MemoryBlock& destData)
+ValueTree MorphemeProcessor::randomToTree() const
 {
-    ValueTree root ("MORPHEME");
-    root.setProperty ("version", kStateVersion, nullptr);
-    root.appendChild (apvts.copyState(), nullptr);
-    root.appendChild (kitToTree (*getKit()), nullptr);
-
     ValueTree r ("RANDOM");
     const auto& rs = randomSettings;
     String amounts, enabled, locked, weights;
@@ -993,25 +990,11 @@ void MorphemeProcessor::getStateInformation (MemoryBlock& destData)
     r.setProperty ("gLength", gs.length, nullptr);
     r.setProperty ("gRate", gs.rate, nullptr);
     r.setProperty ("embedAudio", embedAudio, nullptr);
-    root.appendChild (r, nullptr);
-
-    MemoryOutputStream os (destData, false);
-    os.writeInt (0x4d6f7270); // 'Morp'
-    root.writeToStream (os);
+    return r;
 }
 
-void MorphemeProcessor::setStateInformation (const void* data, int sizeInBytes)
+void MorphemeProcessor::treeToRandom (const ValueTree& r)
 {
-    if (data == nullptr || sizeInBytes < 8) return;
-    MemoryInputStream is (data, (size_t) sizeInBytes, false);
-    if (is.readInt() != 0x4d6f7270) return;
-    auto root = ValueTree::readFromStream (is);
-    if (! root.hasType ("MORPHEME")) return;
-
-    auto params = root.getChildWithName (apvts.state.getType());
-    if (params.isValid()) apvts.replaceState (params);
-
-    auto r = root.getChildWithName ("RANDOM");
     if (r.isValid())
     {
         auto& rs = randomSettings;
@@ -1044,6 +1027,36 @@ void MorphemeProcessor::setStateInformation (const void* data, int sizeInBytes)
         gs.rate = jlimit (0, kNumRates - 1, (int) r.getProperty ("gRate", 2));
         embedAudio = (bool) r.getProperty ("embedAudio", true);
     }
+}
+
+void MorphemeProcessor::getStateInformation (MemoryBlock& destData)
+{
+    ValueTree root ("MORPHEME");
+    root.setProperty ("version", kStateVersion, nullptr);
+    root.appendChild (apvts.copyState(), nullptr);
+    root.appendChild (kitToTree (*getKit()), nullptr);
+
+    root.setProperty ("preset", presetName, nullptr);
+    root.appendChild (randomToTree(), nullptr);
+
+    MemoryOutputStream os (destData, false);
+    os.writeInt (0x4d6f7270); // 'Morp'
+    root.writeToStream (os);
+}
+
+void MorphemeProcessor::setStateInformation (const void* data, int sizeInBytes)
+{
+    if (data == nullptr || sizeInBytes < 8) return;
+    MemoryInputStream is (data, (size_t) sizeInBytes, false);
+    if (is.readInt() != 0x4d6f7270) return;
+    auto root = ValueTree::readFromStream (is);
+    if (! root.hasType ("MORPHEME")) return;
+
+    auto params = root.getChildWithName (apvts.state.getType());
+    if (params.isValid()) apvts.replaceState (params);
+
+    presetName = root.getProperty ("preset", "Init").toString();
+    treeToRandom (root.getChildWithName ("RANDOM"));
 
     auto k = root.getChildWithName ("KIT");
     if (k.isValid())
@@ -1250,3 +1263,103 @@ File MorphemeProcessor::exportPatternMidi()
 AudioProcessorEditor* MorphemeProcessor::createEditor() { return new MorphemeEditor (*this); }
 
 AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new MorphemeProcessor(); }
+
+//==============================================================================
+// Presets and kits
+
+File MorphemeProcessor::getUserFolder (const String& sub)
+{
+    auto d = File::getSpecialLocation (File::userDocumentsDirectory).getChildFile ("Morpheme").getChildFile (sub);
+    d.createDirectory();
+    return d;
+}
+
+void MorphemeProcessor::applyParams (const std::map<String, float>& values)
+{
+    for (auto* p : getParameters())
+        if (auto* rp = dynamic_cast<RangedAudioParameter*> (p))
+        {
+            const auto id = rp->getParameterID();
+            if (id == ParamID::seqOn || id == ParamID::seqTempo) continue;   // transport state stays
+            auto it = values.find (id);
+            const float norm = it != values.end() ? rp->convertTo0to1 (it->second) : rp->getDefaultValue();
+            rp->beginChangeGesture();
+            rp->setValueNotifyingHost (norm);
+            rp->endChangeGesture();
+        }
+}
+
+void MorphemeProcessor::loadFactoryPreset (int index)
+{
+    const auto& list = morpheme::factoryPresets();
+    if (! isPositiveAndBelow (index, (int) list.size())) return;
+    const auto& fp = list[(size_t) index];
+    std::map<String, float> values;
+    for (auto& [id, v] : fp.params) values[id] = v;
+    applyParams (values);
+    const int seed = randomSettings.seed, gseed = generatorSettings.seed;
+    randomSettings = {};
+    generatorSettings = {};
+    randomSettings.seed = seed;
+    generatorSettings.seed = gseed;
+    fp.setup (randomSettings, generatorSettings);
+    presetName = fp.name;
+    sendChangeMessage();
+}
+
+bool MorphemeProcessor::saveUserPreset (const File& file)
+{
+    ValueTree t ("MORPHEME_PRESET");
+    t.setProperty ("version", kStateVersion, nullptr);
+    ValueTree params ("PARAMS");
+    for (auto* p : getParameters())
+        if (auto* rp = dynamic_cast<RangedAudioParameter*> (p))
+            if (rp->getParameterID() != ParamID::seqOn && rp->getParameterID() != ParamID::seqTempo)
+                params.setProperty (rp->getParameterID(), rp->convertFrom0to1 (rp->getValue()), nullptr);
+    t.appendChild (params, nullptr);
+    auto r = randomToTree();
+    r.removeProperty ("embedAudio", nullptr);
+    t.appendChild (r, nullptr);
+    auto xml = t.createXml();
+    if (xml == nullptr || ! xml->writeTo (file)) return false;
+    presetName = file.getFileNameWithoutExtension();
+    sendChangeMessage();
+    return true;
+}
+
+bool MorphemeProcessor::loadUserPreset (const File& file)
+{
+    auto xml = XmlDocument::parse (file);
+    if (xml == nullptr) return false;
+    auto t = ValueTree::fromXml (*xml);
+    if (! t.hasType ("MORPHEME_PRESET")) return false;
+    std::map<String, float> values;
+    auto params = t.getChildWithName ("PARAMS");
+    for (int i = 0; i < params.getNumProperties(); ++i)
+        values[params.getPropertyName (i).toString()] = (float) params.getProperty (params.getPropertyName (i));
+    applyParams (values);
+    const bool embed = embedAudio;
+    treeToRandom (t.getChildWithName ("RANDOM"));
+    embedAudio = embed;
+    presetName = file.getFileNameWithoutExtension();
+    sendChangeMessage();
+    return true;
+}
+
+bool MorphemeProcessor::saveKit (const File& file)
+{
+    MemoryBlock mb;
+    getStateInformation (mb);
+    return file.replaceWithData (mb.getData(), mb.getSize());
+}
+
+bool MorphemeProcessor::loadKit (const File& file)
+{
+    MemoryBlock mb;
+    if (! file.loadFileAsData (mb) || mb.getSize() < 8) return false;
+    MemoryInputStream is (mb, false);
+    if (is.readInt() != 0x4d6f7270) { setStatus ("Not a Morpheme kit: " + file.getFileName()); return false; }
+    setStateInformation (mb.getData(), (int) mb.getSize());
+    sendChangeMessage();
+    return true;
+}
