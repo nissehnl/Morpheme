@@ -316,13 +316,10 @@ bool MorphemeProcessor::loadFileSync (const File& file)
 void MorphemeProcessor::waitUntilIdle (int timeoutMs)
 {
     const auto end = Time::getMillisecondCounter() + (uint32) timeoutMs;
-    while ((busy.load() || pool.getNumJobs() > 0) && Time::getMillisecondCounter() < end)
-    {
-        if (MessageManager::getInstance()->isThisTheMessageThread())
-            MessageManager::getInstance()->runDispatchLoopUntil (10);
-        else
-            Thread::sleep (10);
-    }
+    // waits for the worker; results are applied on the message thread afterwards
+    const bool onMessageThread = MessageManager::getInstance()->isThisTheMessageThread();
+    while ((pool.getNumJobs() > 0 || (busy.load() && ! onMessageThread)) && Time::getMillisecondCounter() < end)
+        Thread::sleep (10);
 }
 
 void MorphemeProcessor::startBackgroundAnalysis (std::shared_ptr<const SampleData> sample)
@@ -416,7 +413,7 @@ void MorphemeProcessor::startPlaybackResample (std::shared_ptr<const SampleData>
 //==============================================================================
 // Slicing / editing
 
-void MorphemeProcessor::setSliceSettings (const SliceSettings& s)
+void MorphemeProcessor::setSliceSettings (const SliceSettings& s, bool addToHistory)
 {
     auto cur = getKit();
     if (cur->settings == s) return;
@@ -432,7 +429,7 @@ void MorphemeProcessor::setSliceSettings (const SliceSettings& s)
         k.tempoHint = bpm;
         k.slices = segment (*k.analysis, *k.sample, s, bpm);
         k.rebuildKeyMap();
-    }, String ("Slice: ") + kModeNames[(int) s.mode], true);
+    }, String ("Slice: ") + kModeNames[(int) s.mode], addToHistory);
     if (selectedSlice.load() >= (int) getKit()->slices.size()) selectedSlice = 0;
 }
 

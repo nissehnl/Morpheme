@@ -93,7 +93,7 @@ public:
     void waitUntilIdle (int timeoutMs = 60000);
 
     // slicing
-    void setSliceSettings (const morpheme::SliceSettings& s);
+    void setSliceSettings (const morpheme::SliceSettings& s, bool addToHistory = true);
     void setClassMask (uint32_t mask);
     void moveBoundary (int sliceIndex, int64_t newStart, bool snap, bool addToHistory);
     void addBoundary (int64_t position);
