@@ -221,7 +221,7 @@ namespace morpheme::ui
                 if (auto* prm = proc.apvts.getParameter (ParamID::seqTempo))
                     prm->setValueNotifyingHost (prm->convertTo0to1 ((float) v));
             };
-            tempo.setTooltip ("Tempo of the standalone app (in a DAW the host tempo is used).");
+            tempo.setTooltip ("Tempo for the standalone app and the generator (inside a DAW the host tempo is used).");
 
             generate.getProperties().set ("primary", true);
             generate.setTooltip ("Generates a rhythmic syllable pattern from the current pads: vowels on strong beats, short consonants in between, "

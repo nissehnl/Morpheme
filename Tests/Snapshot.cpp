@@ -42,7 +42,7 @@ public:
             if (tab >= 1) proc->roll (0x1ff & ~(1u << 8));
             if (tab >= 1) proc->roll (1u << 1);
             proc->generatePattern();
-            proc->updateKit ([] (morpheme::Kit& k) { k.slices[3].p.pitchSemis = 3; k.slices[3].p.trimEnd = 0.1f; k.slices[3].locks = morpheme::lockPitch; }, "demo", true);
+            proc->updateKit ([] (morpheme::Kit& k) { k.slices[3].p.pitchSemis = 3; k.slices[3].p.trimEnd = 0.1f; k.slices[3].locks = morpheme::lockPitch; }, "Edit slice 4", true);
         }
 
         editor.reset (dynamic_cast<MorphemeEditor*> (proc->createEditorIfNeeded()));
